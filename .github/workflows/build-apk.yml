@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      zip_file:
+        description: 'Specific ZIP filename to build (khali chhodein = auto latest version)'
+        required: false
+        default: ''
 
 jobs:
   build:
@@ -15,10 +20,28 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Unzip project archive if present
+      - name: Select and unzip target project archive
+        id: select_zip
         run: |
-          if ls *.zip 1> /dev/null 2>&1; then
-            unzip -o "*.zip"
+          SELECTED="${{ github.event.inputs.zip_file }}"
+
+          if [ -n "$SELECTED" ]; then
+            if [ ! -f "$SELECTED" ]; then
+              echo "Error: Requested ZIP '$SELECTED' not found!"
+              exit 1
+            fi
+            TARGET_ZIP="$SELECTED"
+          else
+            TARGET_ZIP=$(find . -maxdepth 1 -type f -name "*.zip" -printf "%f\n" | sort -V | tail -n 1)
+          fi
+
+          if [ -n "$TARGET_ZIP" ]; then
+            echo "Building from ZIP: $TARGET_ZIP"
+            echo "zip_name=${TARGET_ZIP%.zip}" >> $GITHUB_OUTPUT
+            unzip -o "$TARGET_ZIP"
+          else
+            echo "No ZIP archive found, using repository files directly."
+            echo "zip_name=StudyDesk" >> $GITHUB_OUTPUT
           fi
 
       - name: Locate Gradle project root
@@ -55,7 +78,6 @@ jobs:
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: StudyDesk-debug-apk
+          name: ${{ steps.select_zip.outputs.zip_name }}-debug-apk
           path: ${{ steps.project_dir.outputs.dir }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          
