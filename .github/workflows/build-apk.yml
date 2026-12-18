@@ -1,4 +1,4 @@
-name: Build StudyDesk Debug APK
+name: Build StudyDesk APK
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       zip_file:
-        description: 'Specific ZIP filename to build (khali chhodein = auto latest version)'
+        description: 'Specific ZIP filename to build (blank = auto latest version)'
         required: false
         default: ''
 
@@ -71,13 +71,47 @@ jobs:
         with:
           gradle-version: '9.9.4'
 
-      - name: Build Debug APK
-        working-directory: ${{ steps.project_dir.outputs.dir }}
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+      - name: Decode permanent signing keystore from Secrets
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            KS_FILE="${{ runner.temp }}/studydesk-permanent.jks"
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KS_FILE"
+            echo "keystore_path=$KS_FILE" >> $GITHUB_OUTPUT
+            echo "build_mode=release" >> $GITHUB_OUTPUT
+            echo "Permanent keystore decoded successfully. Building Signed Release APK."
+          else
+            echo "keystore_path=" >> $GITHUB_OUTPUT
+            echo "build_mode=debug" >> $GITHUB_OUTPUT
+            echo "WARNING: Permanent keystore secrets not set. Falling back to ephemeral Debug APK."
+          fi
 
-      - name: Upload Debug APK Artifact
+      - name: Build APK
+        working-directory: ${{ steps.project_dir.outputs.dir }}
+        env:
+          KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ "${{ steps.signing.outputs.build_mode }}" = "release" ]; then
+            gradle :app:assembleRelease --no-daemon --stacktrace
+          else
+            gradle :app:assembleDebug --no-daemon --stacktrace
+          fi
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${{ runner.temp }}/studydesk-permanent.jks"
+
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.select_zip.outputs.zip_name }}-debug-apk
-          path: ${{ steps.project_dir.outputs.dir }}/app/build/outputs/apk/debug/*.apk
+          name: ${{ steps.select_zip.outputs.zip_name }}-${{ steps.signing.outputs.build_mode }}-apk
+          path: ${{ steps.project_dir.outputs.dir }}/app/build/outputs/apk/${{ steps.signing.outputs.build_mode }}/*.apk
           if-no-files-found: error
